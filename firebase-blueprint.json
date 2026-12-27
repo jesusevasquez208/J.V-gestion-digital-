@@ -1,0 +1,427 @@
+{
+  "entities": {
+    "BusinessProfile": {
+      "title": "BusinessProfile",
+      "description": "Configuración, datos del negocio y control de acceso/alquiler pertenecientes a una cuenta autenticada.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "UID del propietario de la cuenta.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessName": {
+          "type": "string",
+          "description": "Nombre comercial del negocio.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "businessPhone": {
+          "type": "string",
+          "description": "Teléfono opcional para reportes PDF.",
+          "maxLength": 40
+        },
+        "bcvRate": {
+          "type": "number",
+          "description": "Tasa oficial BCV en Bolívares por 1 USD."
+        },
+        "bcvDate": {
+          "type": "string",
+          "description": "Fecha ISO de última actualización de la tasa.",
+          "maxLength": 40
+        },
+        "bcvSource": {
+          "type": "string",
+          "description": "Origen de la tasa BCV (auto o manual).",
+          "maxLength": 60
+        },
+        "initializedDefaults": {
+          "type": "boolean",
+          "description": "Indica si ya se cargaron las categorías predeterminadas."
+        },
+        "email": {
+          "type": "string",
+          "description": "Correo electrónico de la cuenta (PII protegida).",
+          "maxLength": 160
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "Proveedor de autenticación principal.",
+          "maxLength": 40
+        },
+        "accessStatus": {
+          "type": "string",
+          "description": "Estado de acceso y alquiler de la cuenta.",
+          "enum": ["pending_code", "trial", "active", "suspended"]
+        },
+        "activatedWithCode": {
+          "type": "string",
+          "description": "Código de 5 dígitos utilizado en la activación inicial.",
+          "maxLength": 5,
+          "pattern": "^(|[0-9]{5})$"
+        },
+        "codeActivatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal del servidor cuando se activó el código (o null)."
+        },
+        "activationDevice": {
+          "type": "string",
+          "description": "Resumen del equipo/navegador donde se ingresó el código.",
+          "maxLength": 160
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha y hora de vencimiento de la prueba o alquiler (o null si es indefinida)."
+        },
+        "isUnlimited": {
+          "type": "boolean",
+          "description": "Permite acceso sin vencimiento (administrador o cuenta indefinida)."
+        },
+        "statusReason": {
+          "type": "string",
+          "description": "Motivo editable de suspensión o aviso de vencimiento.",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación del servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización del servidor."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "businessName",
+        "businessPhone",
+        "bcvRate",
+        "bcvDate",
+        "bcvSource",
+        "initializedDefaults",
+        "email",
+        "authProvider",
+        "accessStatus",
+        "activatedWithCode",
+        "codeActivatedAt",
+        "activationDevice",
+        "expiresAt",
+        "isUnlimited",
+        "statusReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivationCode": {
+      "title": "ActivationCode",
+      "description": "Código de 5 dígitos creado por el administrador para habilitar pruebas de 24 horas en cuentas nuevas.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["reusable", "single_use"]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "usedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "useCount": {
+          "type": "number"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "mode",
+        "isActive",
+        "usedByUid",
+        "useCount",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CodeRedemption": {
+      "title": "CodeRedemption",
+      "description": "Registro inmutable de cuándo, qué cuenta y en qué equipo se canjeó un código de 5 dígitos.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "businessName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "code": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "deviceInfo": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "email", "businessName", "code", "deviceInfo", "createdAt"]
+    },
+    "SupportConfig": {
+      "title": "SupportConfig",
+      "description": "Datos públicos de contacto del administrador que se muestran en la pantalla de cuenta vencida o suspendida.",
+      "type": "object",
+      "properties": {
+        "supportEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "supportWhatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "defaultNotice": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["supportEmail", "supportWhatsapp", "defaultNotice", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Categoría de productos de un negocio.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "color": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 9,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "name", "color", "isDefault", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Producto del inventario con precios en USD y código de barras opcional.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "costUSD": {
+          "type": "number"
+        },
+        "priceUSD": {
+          "type": "number"
+        },
+        "stock": {
+          "type": "number"
+        },
+        "barcode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "name",
+        "categoryId",
+        "costUSD",
+        "priceUSD",
+        "stock",
+        "barcode",
+        "description",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyLogEntry": {
+      "title": "DailyLogEntry",
+      "description": "Registro de actividad o venta realizada en un día local.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["sale", "add", "edit", "delete", "stock", "bcv", "cat", "import"]
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "saleTotalUSD": {
+          "type": "number"
+        },
+        "saleTotalBs": {
+          "type": "number"
+        },
+        "bcvRateUsed": {
+          "type": "number"
+        },
+        "payMethod": {
+          "type": "string",
+          "enum": ["", "efectivo_usd", "efectivo_bs", "punto_venta"]
+        },
+        "items": {
+          "type": "array",
+          "description": "Resumen acotado de artículos vendidos (máx. 50)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "type",
+        "dateKey",
+        "summary",
+        "saleTotalUSD",
+        "saleTotalBs",
+        "bcvRateUsed",
+        "payMethod",
+        "items",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "BusinessProfile" },
+      "description": "Perfil, configuración BCV y estado de acceso/alquiler aislados por cuenta de negocio."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "Category" },
+      "description": "Categorías privadas del negocio (requieren acceso activo o rol de administrador)."
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "Product" },
+      "description": "Inventario privado del negocio (requiere acceso activo o rol de administrador)."
+    },
+    "/users/{userId}/dailyLog/{logId}": {
+      "schema": { "$ref": "DailyLogEntry" },
+      "description": "Historial de ventas y movimientos diarios privados del negocio (requiere acceso activo o rol de administrador)."
+    },
+    "/activationCodes/{code}": {
+      "schema": { "$ref": "ActivationCode" },
+      "description": "Códigos de 5 dígitos para habilitar pruebas de 24 horas (listado/creación/revocación exclusivos del administrador)."
+    },
+    "/codeRedemptions/{redemptionId}": {
+      "schema": { "$ref": "CodeRedemption" },
+      "description": "Bitácora inmutable de activaciones con hora exacta, cuenta y equipo (lectura exclusiva del administrador)."
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "SupportConfig" },
+      "description": "Configuración de contacto del administrador para avisos de bloqueo y vencimiento."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "J.V Gestion Digital",
+  "description": "Sistema de inventario, punto de venta (POS), tasa dólar BCV y reportes PDF con cuentas independientes por negocio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
