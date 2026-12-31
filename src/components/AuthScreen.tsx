@@ -137,9 +137,14 @@ export function AuthScreen({ theme, onToggleTheme, onPendingBusinessName }: Auth
       <header className="flex items-center justify-between gap-8 border-b border-[var(--border-hairline)] bg-[var(--surface-card)] px-8 py-4">
         <div className="flex items-center gap-3">
           <BrandMark size="sm" />
-          <span className="font-[var(--font-display)] text-base font-bold tracking-tight whitespace-nowrap shrink-0">
-            J.V Gestion Digital
-          </span>
+          <div className="leading-tight">
+            <div className="font-[var(--font-display)] text-base font-bold tracking-tight whitespace-nowrap shrink-0">
+              Punto de Venta (USD / Bs)
+            </div>
+            <div className="text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap shrink-0">
+              J.V Gestión Digital
+            </div>
+          </div>
         </div>
         <button
           type="button"

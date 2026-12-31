@@ -788,9 +788,16 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Encabezado limpio de una sola fila */}
         <header className="sticky top-0 z-30 flex items-center justify-between gap-8 border-b border-[var(--border-hairline)] bg-[var(--surface-card)]/95 backdrop-blur-sm px-8 py-4 shrink-0">
-          <h1 className="text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
-            {VIEW_TITLES[currentView]}
-          </h1>
+          <div className="min-w-0 leading-tight">
+            <h1 className="text-base font-bold tracking-tight whitespace-nowrap shrink-0">
+              Punto de Venta (USD / Bs)
+            </h1>
+            <p className="text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap truncate">
+              J.V Gestión Digital
+              <span aria-hidden="true"> · </span>
+              {VIEW_TITLES[currentView]}
+            </p>
+          </div>
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
