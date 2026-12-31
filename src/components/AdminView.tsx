@@ -32,13 +32,18 @@ import {
   buildNoticeMailtoUrl,
   buildNoticePlainText,
   buildWhatsappUrl,
+  computeSuspendedRetention,
   evaluateAccess,
   generateFiveDigitCode,
   timestampToMs,
 } from '../lib/access';
 import {
   createActivationCode,
+  DEFAULT_RETENTION_CONFIG,
   deleteActivationCode,
+  deleteSuspendedTenant,
+  getRetentionConfig,
+  saveRetentionConfig,
   saveSupportConfig,
   toggleActivationCodeActive,
   updateTenantAccess,
@@ -91,6 +96,10 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
   const [reasonDraft, setReasonDraft] = useState('');
   const [savingAccount, setSavingAccount] = useState(false);
 
+  // Confirmación para eliminar cuenta suspendida
+  const [accountToDelete, setAccountToDelete] = useState<BusinessProfile | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
   // Configuración de soporte
   const [supportEmail, setSupportEmail] = useState(supportConfig?.supportEmail ?? ADMIN_EMAIL);
   const [supportWhatsapp, setSupportWhatsapp] = useState(supportConfig?.supportWhatsapp ?? '');
@@ -100,6 +109,28 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
   );
   const [savingSupport, setSavingSupport] = useState(false);
 
+  // Regla global de limpieza de cuentas suspendidas (reutiliza updatedAt)
+  const [retentionEnabled, setRetentionEnabled] = useState(
+    DEFAULT_RETENTION_CONFIG.autoDeleteEnabled
+  );
+  const [retentionDays, setRetentionDays] = useState(
+    String(DEFAULT_RETENTION_CONFIG.autoDeleteSuspendedDays)
+  );
+  const [savedRetentionDays, setSavedRetentionDays] = useState(
+    DEFAULT_RETENTION_CONFIG.autoDeleteSuspendedDays
+  );
+  const [savedRetentionEnabled, setSavedRetentionEnabled] = useState(
+    DEFAULT_RETENTION_CONFIG.autoDeleteEnabled
+  );
+  const [retentionLoaded, setRetentionLoaded] = useState(false);
+  const [savingRetention, setSavingRetention] = useState(false);
+
+  // Aviso y selección de cuentas suspendidas vencidas al abrir el panel
+  const [overdueModalOpen, setOverdueModalOpen] = useState(false);
+  const [overduePromptedOnce, setOverduePromptedOnce] = useState(false);
+  const [selectedOverdueUids, setSelectedOverdueUids] = useState<string[]>([]);
+  const [deletingBatch, setDeletingBatch] = useState(false);
+
   useEffect(() => {
     if (supportConfig) {
       setSupportEmail(supportConfig.supportEmail || ADMIN_EMAIL);
@@ -107,6 +138,21 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
       setDefaultNotice(supportConfig.defaultNotice || '');
     }
   }, [supportConfig]);
+
+  useEffect(() => {
+    let active = true;
+    void getRetentionConfig().then((cfg) => {
+      if (!active) return;
+      setRetentionEnabled(cfg.autoDeleteEnabled);
+      setRetentionDays(String(cfg.autoDeleteSuspendedDays));
+      setSavedRetentionEnabled(cfg.autoDeleteEnabled);
+      setSavedRetentionDays(cfg.autoDeleteSuspendedDays);
+      setRetentionLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Refresca los contadores de vencimiento cada minuto
   useEffect(() => {
@@ -259,6 +305,43 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
     return { clientTotal, activeOrTrial, expiring, blocked };
   }, [evaluatedAccounts]);
 
+  // Cuentas suspendidas que ya alcanzaron el plazo global configurado (reutilizando updatedAt)
+  const overdueSuspendedAccounts = useMemo(() => {
+    if (!savedRetentionEnabled) return [];
+    return evaluatedAccounts
+      .filter((row) => !row.isMainAdmin && row.profile.accessStatus === 'suspended')
+      .map((row) => ({
+        profile: row.profile,
+        retention: computeSuspendedRetention(row.profile.updatedAt, savedRetentionDays, nowTick),
+      }))
+      .filter((entry) => entry.retention?.isDue) as Array<{
+        profile: BusinessProfile;
+        retention: NonNullable<ReturnType<typeof computeSuspendedRetention>>;
+      }>;
+  }, [evaluatedAccounts, savedRetentionEnabled, savedRetentionDays, nowTick]);
+
+  // Al abrir el panel con cuentas vencidas, pregunta antes de borrar una sola vez
+  useEffect(() => {
+    if (
+      loadingAccounts ||
+      !retentionLoaded ||
+      overduePromptedOnce ||
+      !savedRetentionEnabled ||
+      overdueSuspendedAccounts.length === 0
+    ) {
+      return;
+    }
+    setOverduePromptedOnce(true);
+    setSelectedOverdueUids(overdueSuspendedAccounts.map((entry) => entry.profile.ownerUid));
+    setOverdueModalOpen(true);
+  }, [
+    loadingAccounts,
+    retentionLoaded,
+    overduePromptedOnce,
+    savedRetentionEnabled,
+    overdueSuspendedAccounts,
+  ]);
+
   const filteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return evaluatedAccounts.filter(({ profile, evalResult, isMainAdmin }) => {
@@ -354,6 +437,105 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
       onNotify(err instanceof Error ? err.message : 'No se pudo actualizar la cuenta.', 'er');
     } finally {
       setSavingAccount(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!accountToDelete || deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      const targetName = accountToDelete.businessName;
+      const targetUid = accountToDelete.ownerUid;
+      await deleteSuspendedTenant(targetUid);
+      setAccountToDelete(null);
+      if (selectedAccount?.ownerUid === targetUid) {
+        setSelectedAccount(null);
+      }
+      onNotify(`Cuenta suspendida "${targetName}" eliminada del sistema.`, 'ok');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'No se pudo eliminar la cuenta suspendida.',
+        'er'
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  const handleSaveRetention = async (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = parseInt(retentionDays, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 365) {
+      onNotify('Ingresa un plazo válido entre 1 y 365 días.', 'er');
+      return;
+    }
+    setSavingRetention(true);
+    try {
+      await saveRetentionConfig({
+        autoDeleteEnabled: retentionEnabled,
+        autoDeleteSuspendedDays: parsed,
+      });
+      setSavedRetentionEnabled(retentionEnabled);
+      setSavedRetentionDays(parsed);
+      setRetentionDays(String(parsed));
+      setOverduePromptedOnce(false);
+      onNotify(
+        retentionEnabled
+          ? `Regla guardada: se propondrá eliminar suspendidas después de ${parsed} días.`
+          : 'Revisión automática de cuentas suspendidas pausada.',
+        'ok'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo guardar la regla.', 'er');
+    } finally {
+      setSavingRetention(false);
+    }
+  };
+
+  const openOverdueReview = () => {
+    setSelectedOverdueUids(overdueSuspendedAccounts.map((entry) => entry.profile.ownerUid));
+    setOverdueModalOpen(true);
+  };
+
+  const toggleOverdueSelection = (uid: string) => {
+    setSelectedOverdueUids((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const handleConfirmBatchDelete = async () => {
+    if (deletingBatch || selectedOverdueUids.length === 0) return;
+    setDeletingBatch(true);
+    let okCount = 0;
+    let failCount = 0;
+    try {
+      for (const uid of selectedOverdueUids) {
+        try {
+          await deleteSuspendedTenant(uid);
+          okCount++;
+        } catch {
+          failCount++;
+        }
+      }
+      setOverdueModalOpen(false);
+      setSelectedOverdueUids([]);
+      if (okCount > 0 && failCount === 0) {
+        onNotify(
+          okCount === 1
+            ? '1 cuenta suspendida vencida eliminada del sistema.'
+            : `${okCount} cuentas suspendidas vencidas eliminadas del sistema.`,
+          'ok'
+        );
+      } else if (okCount > 0 && failCount > 0) {
+        onNotify(
+          `Se eliminaron ${okCount} cuentas y ${failCount} no pudieron eliminarse.`,
+          'in'
+        );
+      } else {
+        onNotify('No se pudieron eliminar las cuentas seleccionadas.', 'er');
+      }
+    } finally {
+      setDeletingBatch(false);
     }
   };
 
@@ -495,6 +677,31 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
         </div>
       )}
 
+      {savedRetentionEnabled && overdueSuspendedAccounts.length > 0 && tab === 'accounts' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-red)]/35 bg-[var(--accent-red-soft)] px-5 py-3 text-xs text-[var(--text-primary)]">
+          <div className="flex items-center gap-2 font-medium">
+            <Trash2 className="h-4 w-4 shrink-0 text-[var(--accent-red)]" />
+            <span>
+              <strong>
+                {overdueSuspendedAccounts.length}{' '}
+                {overdueSuspendedAccounts.length === 1
+                  ? 'cuenta suspendida cumplió'
+                  : 'cuentas suspendidas cumplieron'}
+              </strong>{' '}
+              el plazo de <strong>{savedRetentionDays} días</strong> y están listas para revisar y
+              eliminar.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={openOverdueReview}
+            className="rounded-lg bg-[var(--accent-red)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap cursor-pointer"
+          >
+            Revisar y eliminar
+          </button>
+        </div>
+      )}
+
       {/* Pestañas segmentadas */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1 border border-[var(--border-hairline)]">
@@ -624,6 +831,28 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
                           <div className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
                             {evalResult.remainingLabel}
                           </div>
+                          {!isMainAdmin &&
+                            profile.accessStatus === 'suspended' &&
+                            savedRetentionEnabled &&
+                            (() => {
+                              const info = computeSuspendedRetention(
+                                profile.updatedAt,
+                                savedRetentionDays,
+                                nowTick
+                              );
+                              if (!info) return null;
+                              return (
+                                <div
+                                  className={`text-[11px] tabular-nums mt-0.5 font-medium ${
+                                    info.isDue
+                                      ? 'text-[var(--accent-red)]'
+                                      : 'text-[var(--text-muted)]'
+                                  }`}
+                                >
+                                  {info.label}
+                                </div>
+                              );
+                            })()}
                         </td>
                         <td className="py-3 px-4 max-w-[260px]">
                           {profile.activatedWithCode ? (
@@ -686,6 +915,17 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
                                 <SlidersHorizontal className="h-3.5 w-3.5" />
                                 Gestionar
                               </button>
+                              {profile.accessStatus === 'suspended' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setAccountToDelete(profile)}
+                                  title="Eliminar cuenta suspendida"
+                                  aria-label={`Eliminar cuenta ${profile.businessName}`}
+                                  className="inline-flex items-center justify-center rounded-lg border border-[var(--accent-red)]/35 bg-[var(--accent-red-soft)] p-1.5 text-[var(--accent-red)] hover:border-[var(--accent-red)] cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                             </div>
                           )}
                         </td>
@@ -1033,6 +1273,78 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
             </div>
           </form>
 
+          <form
+            onSubmit={handleSaveRetention}
+            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 space-y-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold">Limpieza de cuentas suspendidas</h2>
+                <p className="text-xs text-[var(--text-secondary)] mt-1">
+                  Cuando una cuenta suspendida cumpla este plazo (contado desde su última
+                  modificación), te preguntaremos antes de eliminarla al abrir tu panel. No agrega
+                  campos ni registros extra en Firebase.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={retentionEnabled}
+                  onChange={(e) => setRetentionEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--accent-emerald)] cursor-pointer"
+                />
+                {retentionEnabled ? 'Activa' : 'Pausada'}
+              </label>
+            </div>
+
+            <div className="space-y-2.5">
+              <label
+                htmlFor="retention-days"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
+                Días suspendida antes de proponer eliminación
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="retention-days"
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={retentionDays}
+                  onChange={(e) => setRetentionDays(e.target.value)}
+                  disabled={!retentionEnabled}
+                  className="w-24 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-canvas)] px-3 py-2 font-mono text-sm tabular-nums focus:border-[var(--accent-emerald)] focus:outline-none disabled:opacity-50"
+                />
+                <span className="text-xs text-[var(--text-muted)] mr-2">días</span>
+                {[30, 60, 90, 180].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={!retentionEnabled}
+                    onClick={() => setRetentionDays(String(preset))}
+                    className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+                      retentionDays === String(preset)
+                        ? 'border-[var(--accent-emerald)] bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {preset} d{preset === 60 ? ' (2 meses)' : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingRetention}
+                className="rounded-lg bg-[var(--accent-emerald)] px-5 py-2 text-xs font-semibold text-white dark:text-[#090E14] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                {savingRetention ? 'Guardando...' : 'Guardar regla'}
+              </button>
+            </div>
+          </form>
+
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-5 text-xs text-[var(--text-secondary)] leading-relaxed space-y-1.5">
             <div className="font-semibold text-[var(--text-primary)]">
               Nota sobre correos automáticos en el plan gratuito (Firebase Spark)
@@ -1064,6 +1376,28 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
                   {selectedEval.statusLabel} · {selectedEval.remainingLabel}
                 </span>
               </div>
+              {selectedAccount.accessStatus === 'suspended' &&
+                savedRetentionEnabled &&
+                (() => {
+                  const info = computeSuspendedRetention(
+                    selectedAccount.updatedAt,
+                    savedRetentionDays,
+                    nowTick
+                  );
+                  if (!info) return null;
+                  return (
+                    <div className="flex justify-between gap-4 py-2">
+                      <span className="text-[var(--text-muted)]">Plazo de limpieza</span>
+                      <span
+                        className={`font-semibold tabular-nums ${
+                          info.isDue ? 'text-[var(--accent-red)]' : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {info.label}
+                      </span>
+                    </div>
+                  );
+                })()}
               {selectedAccount.activatedWithCode && (
                 <div className="flex justify-between gap-4 py-2">
                   <span className="text-[var(--text-muted)]">Código y equipo</span>
@@ -1240,14 +1574,25 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
                 </div>
 
                 {selectedAccount.accessStatus === 'suspended' ? (
-                  <button
-                    type="button"
-                    disabled={savingAccount}
-                    onClick={() => void handleExtendDays(30)}
-                    className="rounded-lg bg-[var(--accent-emerald)] px-4 py-2 text-xs font-semibold text-white dark:text-[#090E14] cursor-pointer"
-                  >
-                    Reactivar (+30 días)
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingAccount || deletingAccount}
+                      onClick={() => setAccountToDelete(selectedAccount)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-red)]/45 bg-[var(--accent-red-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-red)] hover:border-[var(--accent-red)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Eliminar cuenta
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingAccount || deletingAccount}
+                      onClick={() => void handleExtendDays(30)}
+                      className="rounded-lg bg-[var(--accent-emerald)] px-4 py-2 text-xs font-semibold text-white dark:text-[#090E14] cursor-pointer"
+                    >
+                      Reactivar (+30 días)
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
@@ -1272,6 +1617,135 @@ export function AdminView({ adminUid, supportConfig, onNotify }: AdminViewProps)
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Modal de confirmación para eliminar cuenta suspendida */}
+      <Modal
+        open={Boolean(accountToDelete)}
+        onClose={() => {
+          if (!deletingAccount) setAccountToDelete(null);
+        }}
+        title="Eliminar cuenta suspendida"
+        maxWidthClass="max-w-md"
+      >
+        {accountToDelete && (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-xl border border-[var(--accent-red)]/35 bg-[var(--accent-red-soft)] p-3.5">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-red)]" />
+              <div className="text-xs leading-relaxed text-[var(--text-primary)]">
+                Se eliminará definitivamente del sistema el negocio{' '}
+                <strong>{accountToDelete.businessName}</strong> (
+                <span className="font-mono">{accountToDelete.email || 'Sin correo'}</span>), junto
+                con sus productos, categorías, historial diario y registros de activación.
+              </div>
+            </div>
+
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+              Esta acción no se puede deshacer. Si la persona vuelve a iniciar sesión con el mismo
+              correo, aparecerá como cuenta nueva pendiente y no podrá entrar sin un código de
+              activación.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setAccountToDelete(null)}
+                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => void handleConfirmDeleteAccount()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-red)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingAccount ? 'Eliminando...' : 'Sí, eliminar definitivamente'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal de revisión al abrir el panel cuando hay cuentas suspendidas vencidas */}
+      <Modal
+        open={overdueModalOpen && overdueSuspendedAccounts.length > 0}
+        onClose={() => {
+          if (!deletingBatch) setOverdueModalOpen(false);
+        }}
+        title="Cuentas suspendidas vencidas"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-[var(--accent-red)]/35 bg-[var(--accent-red-soft)] p-3.5">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-red)]" />
+            <div className="text-xs leading-relaxed text-[var(--text-primary)]">
+              Estas cuentas llevan <strong>{savedRetentionDays} días o más</strong> suspendidas
+              (contados desde su última modificación). Desmarca cualquier negocio que quieras
+              conservar antes de eliminar.
+            </div>
+          </div>
+
+          <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]">
+            {overdueSuspendedAccounts.map(({ profile, retention }) => {
+              const checked = selectedOverdueUids.includes(profile.ownerUid);
+              return (
+                <label
+                  key={profile.ownerUid}
+                  className="flex items-start gap-3 px-4 py-3 text-xs cursor-pointer hover:bg-[var(--surface-subtle)]"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={deletingBatch}
+                    onChange={() => toggleOverdueSelection(profile.ownerUid)}
+                    className="mt-0.5 h-4 w-4 accent-[var(--accent-red)] cursor-pointer shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-[var(--text-primary)] truncate">
+                      {profile.businessName}
+                    </div>
+                    <div className="font-mono text-[11px] text-[var(--text-muted)] truncate">
+                      {profile.email || 'Sin correo'}
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] font-semibold text-[var(--accent-red)] tabular-nums">
+                    {retention.elapsedDays} d
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            Al eliminar se borran por completo sus productos, categorías, historial diario,
+            activaciones y perfil para liberar espacio en Firebase.
+          </p>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={deletingBatch}
+              onClick={() => setOverdueModalOpen(false)}
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+            >
+              Revisar más tarde
+            </button>
+            <button
+              type="button"
+              disabled={deletingBatch || selectedOverdueUids.length === 0}
+              onClick={() => void handleConfirmBatchDelete()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-red)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {deletingBatch
+                ? 'Eliminando...'
+                : `Eliminar seleccionadas (${selectedOverdueUids.length})`}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

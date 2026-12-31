@@ -56,6 +56,40 @@ export function timestampToMs(ts: unknown): number | null {
   return null;
 }
 
+export interface SuspendedRetentionInfo {
+  elapsedDays: number;
+  remainingDays: number;
+  isDue: boolean;
+  label: string;
+}
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Calcula cuántos días lleva suspendida una cuenta reutilizando `updatedAt`
+ * (sin agregar campos ni registros extra en Firestore).
+ */
+export function computeSuspendedRetention(
+  updatedAt: unknown,
+  limitDays: number,
+  nowMs: number = Date.now()
+): SuspendedRetentionInfo | null {
+  const safeLimit = Math.max(1, Math.min(365, Math.round(limitDays || 60)));
+  const updatedMs = timestampToMs(updatedAt);
+  if (updatedMs === null) return null;
+
+  const elapsedMs = Math.max(0, nowMs - updatedMs);
+  const elapsedDays = Math.floor(elapsedMs / MS_PER_DAY);
+  const remainingDays = Math.max(0, safeLimit - elapsedDays);
+  const isDue = elapsedDays >= safeLimit;
+
+  const label = isDue
+    ? `Plazo vencido (${elapsedDays} / ${safeLimit} d)`
+    : `Suspendida hace ${elapsedDays} d · vence en ${remainingDays} d`;
+
+  return { elapsedDays, remainingDays, isDue, label };
+}
+
 export function evaluateAccess(
   profile: BusinessProfile | null,
   isAdmin: boolean,

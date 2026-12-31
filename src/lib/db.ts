@@ -23,6 +23,7 @@ import {
   type LogEntryType,
   type PayMethod,
   type Product,
+  type RetentionConfig,
   type SupportConfig,
 } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -841,3 +842,121 @@ export async function saveSupportConfig(params: {
   }
 }
 
+export const DEFAULT_RETENTION_CONFIG: RetentionConfig = {
+  autoDeleteEnabled: true,
+  autoDeleteSuspendedDays: 60,
+};
+
+export async function getRetentionConfig(): Promise<RetentionConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'platformConfig', 'retention'));
+    if (!snap.exists()) return { ...DEFAULT_RETENTION_CONFIG };
+    const raw = snap.data();
+    const rawDays = Number(raw.autoDeleteSuspendedDays ?? 60);
+    const clampedDays =
+      Number.isFinite(rawDays) ? Math.max(1, Math.min(365, Math.round(rawDays))) : 60;
+    return {
+      autoDeleteEnabled: typeof raw.autoDeleteEnabled === 'boolean' ? raw.autoDeleteEnabled : true,
+      autoDeleteSuspendedDays: clampedDays,
+      updatedAt: raw.updatedAt,
+    };
+  } catch {
+    return { ...DEFAULT_RETENTION_CONFIG };
+  }
+}
+
+export async function saveRetentionConfig(params: {
+  autoDeleteEnabled: boolean;
+  autoDeleteSuspendedDays: number;
+}): Promise<void> {
+  const path = 'platformConfig/retention';
+  const clampedDays = Math.max(1, Math.min(365, Math.round(params.autoDeleteSuspendedDays)));
+  try {
+    await setDoc(doc(db, 'platformConfig', 'retention'), {
+      autoDeleteEnabled: Boolean(params.autoDeleteEnabled),
+      autoDeleteSuspendedDays: clampedDays,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function deleteCollectionInBatches(
+  colRef: ReturnType<typeof collection>
+): Promise<number> {
+  let deleted = 0;
+  while (true) {
+    const snap = await getDocs(query(colRef, limit(400)));
+    if (snap.empty) break;
+    const batch = writeBatch(db);
+    for (const d of snap.docs) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+    deleted += snap.size;
+    if (snap.size < 400) break;
+  }
+  return deleted;
+}
+
+/**
+ * Elimina definitivamente del sistema una cuenta YA suspendida:
+ * borra primero sus categorías, productos, registro diario y registros
+ * de activación vinculados, y finalmente el perfil en `users/{targetUid}`.
+ * Nota: la regla de seguridad bloquea borrar cuentas activas, en prueba o admin.
+ */
+export async function deleteSuspendedTenant(
+  targetUid: string
+): Promise<{ removedDocs: number }> {
+  const userPath = `users/${targetUid}`;
+  const userRef = doc(db, 'users', targetUid);
+
+  try {
+    const userSnap = await getDoc(userRef);
+    if (!userSnap.exists()) {
+      throw new Error('La cuenta ya no existe en el sistema.');
+    }
+    const raw = userSnap.data();
+    if (raw.accessStatus !== 'suspended') {
+      throw new Error('Solo se pueden eliminar cuentas que estén suspendidas.');
+    }
+
+    let removedDocs = 0;
+    removedDocs += await deleteCollectionInBatches(collection(db, 'users', targetUid, 'products'));
+    removedDocs += await deleteCollectionInBatches(collection(db, 'users', targetUid, 'categories'));
+    removedDocs += await deleteCollectionInBatches(collection(db, 'users', targetUid, 'dailyLog'));
+
+    // Borrar bitácora de activaciones asociada a esta cuenta
+    while (true) {
+      const redSnap = await getDocs(
+        query(
+          collection(db, 'codeRedemptions'),
+          where('ownerUid', '==', targetUid),
+          limit(400)
+        )
+      );
+      if (redSnap.empty) break;
+      const batch = writeBatch(db);
+      for (const d of redSnap.docs) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
+      removedDocs += redSnap.size;
+      if (redSnap.size < 400) break;
+    }
+
+    await deleteDoc(userRef);
+    removedDocs += 1;
+
+    return { removedDocs };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('ya no existe') || error.message.includes('suspendidas'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.DELETE, userPath);
+  }
+}

@@ -392,6 +392,27 @@
         "items",
         "createdAt"
       ]
+    },
+    "RetentionConfig": {
+      "title": "RetentionConfig",
+      "description": "Regla global del administrador para proponer eliminar cuentas suspendidas tras X días (reutilizando updatedAt).",
+      "type": "object",
+      "properties": {
+        "autoDeleteEnabled": {
+          "type": "boolean",
+          "description": "Indica si la revisión automática al abrir el panel está activa."
+        },
+        "autoDeleteSuspendedDays": {
+          "type": "integer",
+          "description": "Días que una cuenta suspendida puede permanecer antes de proponer su eliminación (1 a 365)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización del servidor."
+        }
+      },
+      "required": ["autoDeleteEnabled", "autoDeleteSuspendedDays", "updatedAt"]
     }
   },
   "firestore": {
@@ -421,7 +442,7 @@
     },
     "/platformConfig/{configId}": {
       "schema": { "$ref": "SupportConfig" },
-      "description": "Configuración de contacto del administrador para avisos de bloqueo y vencimiento."
+      "description": "Configuración de contacto (support) y regla privada de retención de cuentas suspendidas (retention)."
     }
   }
 }

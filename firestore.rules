@@ -216,6 +216,16 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRetentionConfig(data) {
+      return data.keys().hasAll(['autoDeleteEnabled', 'autoDeleteSuspendedDays', 'updatedAt'])
+        && data.keys().hasOnly(['autoDeleteEnabled', 'autoDeleteSuspendedDays', 'updatedAt'])
+        && data.autoDeleteEnabled is bool
+        && data.autoDeleteSuspendedDays is int
+        && data.autoDeleteSuspendedDays >= 1
+        && data.autoDeleteSuspendedDays <= 365
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCategory(data, userId) {
       return data.keys().hasAll(['ownerUid', 'name', 'color', 'isDefault', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerUid', 'name', 'color', 'isDefault', 'createdAt', 'updatedAt'])
@@ -478,7 +488,11 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'authProvider', 'updatedAt'])
           )
         );
-      allow delete: if false;
+      allow delete: if isValidId(userId)
+        && isAdmin()
+        && ('accessStatus' in existing())
+        && existing().accessStatus == 'suspended'
+        && (!('email' in existing()) || existing().email != 'jesusevasquez208@gmail.com');
 
       // ===== Categorías del Negocio =====
       match /categories/{categoryId} {
@@ -608,14 +622,17 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(redemptionId);
     }
 
-    // ===== Configuración de Contacto del Administrador =====
+    // ===== Configuración de Contacto y Retención del Administrador =====
     match /platformConfig/{configId} {
-      allow get: if isSignedIn() && configId == 'support';
+      allow get: if (isSignedIn() && configId == 'support')
+        || (isAdmin() && configId == 'retention');
       allow list: if false;
       allow create, update: if isAdmin()
-        && configId == 'support'
-        && isValidSupportConfig(incoming())
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (configId == 'support' && isValidSupportConfig(incoming()))
+          || (configId == 'retention' && isValidRetentionConfig(incoming()))
+        );
       allow delete: if false;
     }
   }

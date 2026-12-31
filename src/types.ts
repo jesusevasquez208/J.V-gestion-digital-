@@ -77,6 +77,12 @@ export interface SupportConfig {
   updatedAt?: unknown;
 }
 
+export interface RetentionConfig {
+  autoDeleteEnabled: boolean;
+  autoDeleteSuspendedDays: number;
+  updatedAt?: unknown;
+}
+
 export interface Category {
   id: string;
   ownerUid: string;
