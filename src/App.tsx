@@ -601,15 +601,19 @@ export default function App() {
     }
   };
 
-  const handleCheckout = async (cart: CartItem[], payMethod: PayMethod) => {
-    if (!uid) return;
+  const handleCheckout = async (
+    cart: CartItem[],
+    payMethod: PayMethod
+  ): Promise<{ logId: string; totalUSD: number; totalBs: number }> => {
+    if (!uid) throw new Error('Sesión no activa.');
     const rate = profile?.bcvRate ?? 0;
     try {
-      const { totalUSD, totalBs } = await processCheckoutBatch(uid, cart, products, payMethod, rate);
+      const result = await processCheckoutBatch(uid, cart, products, payMethod, rate);
       notify(
-        `Venta completada: ${formatUSD(totalUSD)}${rate > 0 ? ` / ${formatBs(totalBs)}` : ''}`,
+        `Venta completada: ${formatUSD(result.totalUSD)}${rate > 0 ? ` / ${formatBs(result.totalBs)}` : ''}`,
         'ok'
       );
+      return result;
     } catch (err) {
       notify(err instanceof Error ? err.message : 'No se pudo procesar la venta.', 'er');
       throw err;
@@ -904,6 +908,8 @@ export default function App() {
         products={products}
         categories={categories}
         bcvRate={profile?.bcvRate ?? 0}
+        businessName={profile?.businessName || 'Mi Negocio'}
+        businessPhone={profile?.businessPhone || ''}
         onClose={() => setPosOpen(false)}
         onCheckout={handleCheckout}
         onNotify={notify}

@@ -416,7 +416,7 @@ export async function processCheckoutBatch(
   products: Product[],
   payMethod: PayMethod,
   bcvRate: number
-): Promise<{ totalUSD: number; totalBs: number }> {
+): Promise<{ logId: string; totalUSD: number; totalBs: number }> {
   const path = `users/${uid}/dailyLog`;
   try {
     const prodMap = new Map(products.map((p) => [p.id, p]));
@@ -465,7 +465,7 @@ export async function processCheckoutBatch(
     });
 
     await batch.commit();
-    return { totalUSD, totalBs };
+    return { logId, totalUSD, totalBs };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Stock insuficiente')) {
       throw error;

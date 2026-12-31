@@ -122,6 +122,32 @@ export interface CartItem {
   qty: number;
 }
 
+export type TicketWidth = '58mm' | '80mm';
+
+export type TicketPaperMode = 'sheet' | 'thermal';
+
+export type TicketConnectionMode = 'system' | 'bluetooth' | 'usb';
+
+export interface SaleReceiptItem {
+  name: string;
+  qty: number;
+  unitPriceUSD: number;
+  subtotalUSD: number;
+  subtotalBs: number;
+}
+
+export interface SaleReceipt {
+  receiptNumber: string;
+  createdAtMs: number;
+  businessName: string;
+  businessPhone: string;
+  bcvRate: number;
+  payMethod: PayMethod;
+  items: SaleReceiptItem[];
+  totalUSD: number;
+  totalBs: number;
+}
+
 export interface ToastMessage {
   id: string;
   text: string;
